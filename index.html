@@ -689,6 +689,16 @@ table.st input{width:74px;background:var(--bg-2);border:1px solid var(--line-2);
   #input,.field input,.field textarea,.field select,.edit textarea,table.st input{font-size:16px}
   .br button{padding:4px 10px}
 }
+/* Mobile input/gesture zoom: keep pinch zoom available, but do not let a
+   double tap or a sub-16px editable field magnify the whole page. */
+@media (max-width:720px), (pointer:coarse), (hover:none){
+  html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
+  body,#app,button,input,textarea,select,[contenteditable]{touch-action:manipulation}
+  #input,#title,.field input,.field textarea,.field select,.edit textarea,
+  .row.rowinput input,.row.rowinput textarea,.mgrp .row.rowinput input,
+  .mgrp .row.mfilter input,.sh-row2 input,table.st input{font-size:16px}
+  #bar,.bic.model,.bspace{min-width:0}
+}
 @media (max-width:720px){
   #side{position:absolute;z-index:20;height:100%;box-shadow:2px 0 22px rgba(0,0,0,.18)}
   #side.hidden{box-shadow:none}       /* parked off-screen, its shadow still bled in at the left edge */
@@ -2789,6 +2799,8 @@ function submit(){
   if(!txt) return;
   if(!active()) newConv();
   active().msgs.push({role:"user", content:txt});
+  // On touch screens, finish editing before the input shrinks and the keyboard closes.
+  if(matchMedia("(pointer:coarse), (hover:none)").matches && document.activeElement===el) el.blur();
   el.value=""; autoSize(); updCnt();
   save(); renderMsgs();
   run();
@@ -3305,8 +3317,12 @@ addEventListener("beforeunload", e=>{ if(streaming){ e.preventDefault(); e.retur
   const fit = ()=>{
     cancelAnimationFrame(raf);
     raf = requestAnimationFrame(()=>{
-      app.style.height = vv.height + "px";
-      if(window.scrollY) window.scrollTo(0,0);
+      // visualViewport.height is divided by pinch/auto zoom. Undo that scale
+      // for layout sizing; only the keyboard should change the app's height.
+      const scale = vv.scale || 1;
+      app.style.height = Math.min(window.innerHeight, vv.height * scale) + "px";
+      // Do not snap an intentionally zoomed/panned page back to the top.
+      if(Math.abs(scale - 1) < .01 && window.scrollY) window.scrollTo(0,0);
     });
   };
   vv.addEventListener("resize", fit);
