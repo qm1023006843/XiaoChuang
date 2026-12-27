@@ -237,7 +237,7 @@ button{font:inherit;color:inherit;background:none;border:none;cursor:pointer;pad
 input,textarea,select{font:inherit;color:inherit}
 
 /* ---------- layout ---------- */
-#app{display:flex;height:100dvh;overflow:hidden}
+#app{display:flex;height:100%;height:100dvh;overflow:hidden}
 
 /* sidebar */
 #side{width:250px;flex:0 0 250px;background:var(--glass-side);border-right:1px solid var(--line);
@@ -691,13 +691,19 @@ table.st input{width:74px;background:var(--bg-2);border:1px solid var(--line-2);
 }
 /* Mobile input/gesture zoom: keep pinch zoom available, but do not let a
    double tap or a sub-16px editable field magnify the whole page. */
-@media (max-width:720px), (pointer:coarse), (hover:none){
+@media (max-width:720px), (any-pointer:coarse), (hover:none){
   html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
   body,#app,button,input,textarea,select,[contenteditable]{touch-action:manipulation}
   #input,#title,.field input,.field textarea,.field select,.edit textarea,
   .row.rowinput input,.row.rowinput textarea,.mgrp .row.rowinput input,
   .mgrp .row.mfilter input,.sh-row2 input,table.st input{font-size:16px}
   #bar,.bic.model,.bspace{min-width:0}
+  /* A reminder must not add several lines to the composer after each reply. */
+  #ctxBar.on{display:none}
+  #ctxBar.on ~ #bar #bTok{position:relative;color:var(--accent);border-color:currentColor}
+  #ctxBar.on ~ #bar #bTok::after{content:"";position:absolute;top:-2px;right:1px;
+    width:8px;height:8px;border-radius:50%;background:currentColor}
+  #ctxBar.on.hot ~ #bar #bTok{color:var(--danger)}
 }
 @media (max-width:720px){
   #side{position:absolute;z-index:20;height:100%;box-shadow:2px 0 22px rgba(0,0,0,.18)}
@@ -1523,8 +1529,9 @@ function paintCtx(){
   const {n,tok} = ctxCost(c);
   const typing = estTokens($("#input") ? $("#input").value : "");
   mini.textContent = compacting ? "压缩中…" : fmtN(tok + typing);
-  const over = n >= S.sumAt;
-  bar.classList.toggle("on", over && !c.ctxHushed && !streaming);
+  const suggest = n >= S.sumAt && !c.ctxHushed && !streaming;
+  bar.classList.toggle("on", suggest);
+  $("#bTok").title = suggest ? "Token 估算 · 建议压缩成摘要" : "Token 估算";
   bar.classList.toggle("hot", n >= S.sumAt*1.6);
   $("#ctxTxt").innerHTML = "每次发送都在重复带上这 <b>"+n+"</b> 条（约 "+fmtN(tok)+
     " token）。压缩后旧的留在页面上，只是不再发出去。";
@@ -1939,7 +1946,7 @@ function popTokens(pop){
   n.textContent = c ? ("带 "+ctxCost(c).n+" 条消息 · 上限 "+cfgOf(c).ctxLimit+" 条") : "";
   pop.appendChild(n);
   if(!c) return;
-  // the bar above the composer only shows past S.sumAt messages (and can be dismissed) — this is always here
+  // On phones the token button carries the reminder instead of a separate bar.
   const b=document.createElement("button"); b.className="pi pact";
   b.innerHTML='<span class="pd">⇣</span><span class="pk"></span>';
   b.querySelector(".pk").textContent = compacting ? "压缩中…" : c.summary ? "再压缩一次" : "压缩成摘要";
@@ -1949,6 +1956,13 @@ function popTokens(pop){
   const t=document.createElement("div"); t.className="pnote";
   t.textContent = "较早的消息写成摘要，最近 6 条原样保留。压缩本身算一次请求；压完不满意，摘要卡片上能撤销。";
   pop.appendChild(t);
+  if($("#ctxBar").classList.contains("on")){
+    const hide = document.createElement("button");
+    hide.className = "pi dismiss";
+    hide.textContent = "关闭本次对话的压缩提醒";
+    hide.onclick = ()=>{ closePop(); hushCtx(); };
+    pop.appendChild(hide);
+  }
 }
 
 function renderAll(){
@@ -2982,7 +2996,10 @@ function copy(txt){
   });
 }
 function autoSize(){
-  const el=$("#input"); el.style.height="auto";
+  const el=$("#input");
+  // An empty textarea already has rows=1. Don't measure it mid keyboard animation.
+  el.style.height="";
+  if(!el.value || el.scrollHeight<=el.clientHeight) return;
   el.style.height=Math.min(el.scrollHeight,200)+"px";
 }
 function updCnt(){}
@@ -3262,7 +3279,10 @@ document.addEventListener("pointerdown", e=>{
   if(!$("#pop").hidden && !e.target.closest("#pop") && !e.target.closest(".bic")) closePop();
 }, true);
 $("#btnSum").onclick = compact;
-$("#ctxHide").onclick = ()=>{ const c=active(); if(c){ c.ctxHushed=true; save(true); paintCtx(); } };
+function hushCtx(){
+  const c=active(); if(c){ c.ctxHushed=true; save(true); paintCtx(); }
+}
+$("#ctxHide").onclick = hushCtx;
 $("#btnStats").onclick = ()=>{ renderStats(); $("#statMask").classList.add("on"); };
 $("#btnStatClose").onclick = ()=>$("#statMask").classList.remove("on");
 $("#statMask").onclick = e=>{ if(e.target.id==="statMask") $("#statMask").classList.remove("on"); };
@@ -3307,9 +3327,9 @@ document.addEventListener("keydown", e=>{
 });
 addEventListener("beforeunload", e=>{ if(streaming){ e.preventDefault(); e.returnValue=""; } });
 
-/* iOS Safari shrinks the VISUAL viewport when the keyboard opens but leaves
-   100dvh alone — which would bury the composer behind the keyboard. Pin the
-   app box to the visual viewport instead. */
+/* A soft keyboard can shrink the visual viewport without changing 100dvh.
+   Only cap the app while editing. On blur, let CSS restore the full height
+   even if the browser never sends the last keyboard resize event. */
 (function(){
   const vv = window.visualViewport; if(!vv) return;
   const app = document.getElementById("app");
@@ -3317,16 +3337,19 @@ addEventListener("beforeunload", e=>{ if(streaming){ e.preventDefault(); e.retur
   const fit = ()=>{
     cancelAnimationFrame(raf);
     raf = requestAnimationFrame(()=>{
-      // visualViewport.height is divided by pinch/auto zoom. Undo that scale
-      // for layout sizing; only the keyboard should change the app's height.
+      const el = document.activeElement;
+      const editing = app.contains(el) && (el.isContentEditable || el.matches("input, textarea"));
+      // Pinching changes the visible area, not the layout height.
       const scale = vv.scale || 1;
-      app.style.height = Math.min(window.innerHeight, vv.height * scale) + "px";
+      app.style.maxHeight = editing && vv.height > 0 ? (vv.height * scale) + "px" : "";
       // Do not snap an intentionally zoomed/panned page back to the top.
       if(Math.abs(scale - 1) < .01 && window.scrollY) window.scrollTo(0,0);
     });
   };
   vv.addEventListener("resize", fit);
   vv.addEventListener("scroll", fit);
+  app.addEventListener("focusin", fit);
+  app.addEventListener("focusout", fit);
   addEventListener("orientationchange", ()=>setTimeout(fit,300));
   fit();
 })();
